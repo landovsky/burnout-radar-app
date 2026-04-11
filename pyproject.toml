@@ -1,0 +1,17 @@
+[project]
+name = "my-period"
+version = "0.1.0"
+description = "Personal burnout cycle detector"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "httpx",
+    "sqlalchemy",
+    "streamlit",
+    "plotly",
+    "pandas",
+]
+
+[tool.uv]
+dev-dependencies = []
