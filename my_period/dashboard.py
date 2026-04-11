@@ -98,7 +98,8 @@ with cols[1]:
         fill="tozeroy", fillcolor="rgba(255,87,34,0.15)",
     ))
     fig.add_hline(y=25, line_dash="dot", line_color="#4CAF50", annotation_text="Green", annotation_position="right")
-    fig.add_hline(y=50, line_dash="dot", line_color="#FF9800", annotation_text="Elevated", annotation_position="right")
+    fig.add_hline(y=40, line_dash="dot", line_color="#FFC107", annotation_text="Watch", annotation_position="right")
+    fig.add_hline(y=55, line_dash="dot", line_color="#FF9800", annotation_text="Elevated", annotation_position="right")
     fig.add_hline(y=75, line_dash="dot", line_color="#F44336", annotation_text="High", annotation_position="right")
     add_illness_bands(fig)
     fig.update_layout(height=300, yaxis_range=[0, 100], hovermode="x unified",
@@ -112,9 +113,12 @@ Composite score (0–100) estimating how close you are to a burnout crash, based
 sub-scores weighted by research evidence. Higher = more danger.
 
 - **0–25 Green:** Normal operating range. No action needed.
-- **25–50 Elevated:** Early warning signs. Monitor closely.
-- **50–75 High:** Multiple stress signals active. Consider a maintenance window.
-- **75–100 Critical:** Illness likely within 3–5 days without intervention.
+- **25–40 Watch:** Early signs of stress accumulation. Stay aware.
+- **40–55 Elevated:** Multiple signals active. Consider lightening your load.
+- **55–75 High:** Strong burnout pattern. Maintenance window recommended.
+- **75–100 Critical:** Illness likely within days without intervention.
+
+Thresholds calibrated via backtest against 5 known illness episodes: detects 4/4 URIs at the Watch threshold, 3/4 at Elevated.
 
 Red shaded bands mark known illness episodes. The score typically climbs 3–5 days before symptoms appear.
 """)

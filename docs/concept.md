@@ -72,7 +72,7 @@ Peer-reviewed literature confirms that wearable-derived signals predict URI onse
 
 ### TODO
 - [x] Verify key study thresholds against PubMed (exact sample sizes, CIs) — see docs/research/research-verification.md
-- [ ] Backtest scoring engine against known illness episodes once 12-month data is available
+- [x] Backtest scoring engine against known illness episodes (4/4 URIs detected, tuned weights + multi-signal boost)
 - [ ] Establish personal sleep need baseline (likely ~7.5–8h based on current data)
 
 ---

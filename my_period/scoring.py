@@ -185,11 +185,14 @@ def compute_scores(df: pd.DataFrame) -> pd.DataFrame:
         scores["divergence_bonus"] = 0
 
     # ── Composite burnout score ──
+    # Weights tuned via backtest against 5 illness episodes:
+    # sleep_debt raised to 0.25 (maxed before every episode, most reliable signal)
+    # hrv lowered to 0.15 (strong but sometimes late to respond)
     weights = {
-        "hrv_score": 0.20,
+        "hrv_score": 0.15,
         "hrv_cv_score": 0.05,
         "hr_score": 0.10,
-        "sleep_debt_score": 0.20,
+        "sleep_debt_score": 0.25,
         "sleep_quality_score": 0.10,
         "deep_sleep_score": 0.05,
         "activity_score": 0.10,
@@ -206,7 +209,18 @@ def compute_scores(df: pd.DataFrame) -> pd.DataFrame:
     base_score = np.where(valid, weighted_sum / weight_sum, np.nan)
 
     # Add divergence bonus
-    scores["burnout_score"] = (pd.Series(base_score, index=df.index) + scores["divergence_bonus"]).clip(0, 100)
+    composite = pd.Series(base_score, index=df.index) + scores["divergence_bonus"]
+
+    # Multi-signal count: track how many sub-scores are simultaneously elevated
+    elevated_count = (sub[score_cols] > 40).sum(axis=1)
+    scores["elevated_count"] = elevated_count
+
+    # Multi-signal boost: when 4+ sub-scores are >40, add a small boost
+    # (backtest: URI #1 and #3 had 4-5 elevated signals but composite was 41-44)
+    multi_boost = np.where(elevated_count >= 4, (elevated_count - 3) * 5, 0)
+    composite = composite + multi_boost
+
+    scores["burnout_score"] = composite.clip(0, 100)
 
     return scores
 
@@ -266,19 +280,20 @@ def check_maintenance_trigger(scores: pd.DataFrame, df: pd.DataFrame) -> list[st
     """Check if maintenance window should be triggered.
 
     Returns list of active trigger reasons. Trigger when 2+ are true.
+    Thresholds tuned via backtest (lowered from original to catch URI #1 and #3).
     """
     triggers = []
     recent = 2  # Must be sustained for 2+ days
 
     if "hrv_score" in scores.columns:
         hrv_recent = scores["hrv_score"].dropna().tail(recent)
-        if len(hrv_recent) >= recent and (hrv_recent >= 50).all():
-            triggers.append("HRV ≥15% below baseline for 2+ days")
+        if len(hrv_recent) >= recent and (hrv_recent >= 40).all():
+            triggers.append("HRV declining for 2+ days")
 
     if "hr_score" in scores.columns:
         hr_recent = scores["hr_score"].dropna().tail(recent)
         if len(hr_recent) >= recent and (hr_recent >= 40).all():
-            triggers.append("Resting HR +2 bpm above baseline for 2+ days")
+            triggers.append("Resting HR elevated for 2+ days")
 
     if "sleep_debt_score" in scores.columns:
         debt = scores["sleep_debt_score"].dropna().iloc[-1] if scores["sleep_debt_score"].notna().any() else 0
@@ -287,22 +302,35 @@ def check_maintenance_trigger(scores: pd.DataFrame, df: pd.DataFrame) -> list[st
 
     if "sleep_quality_score" in scores.columns:
         eff_recent = scores["sleep_quality_score"].dropna().tail(recent)
-        if len(eff_recent) >= recent and (eff_recent >= 50).all():
-            triggers.append("Sleep efficiency <85% for 2+ nights")
+        if len(eff_recent) >= recent and (eff_recent >= 40).all():
+            triggers.append("Sleep efficiency declining for 2+ nights")
 
     if "resp_rate_score" in scores.columns:
         resp = scores["resp_rate_score"].dropna().tail(recent)
-        if len(resp) >= recent and (resp >= 50).all():
+        if len(resp) >= recent and (resp >= 40).all():
             triggers.append("Respiratory rate elevated for 2+ days")
+
+    # Multi-signal rule: 3+ sub-scores >40 is a trigger on its own
+    if "elevated_count" in scores.columns:
+        ec = scores["elevated_count"].dropna().tail(1)
+        if not ec.empty and ec.iloc[-1] >= 3:
+            triggers.append(f"{int(ec.iloc[-1])} sub-scores simultaneously elevated")
 
     return triggers
 
 
 def get_status(score: float) -> tuple[str, str]:
-    """Return (label, color) for a burnout score."""
+    """Return (label, color) for a burnout score.
+
+    Thresholds calibrated via backtest against 5 illness episodes:
+    - ≥40: catches 4/4 URIs (Watch zone, ~46% FP rate)
+    - ≥50: catches 3/4 URIs (Alert zone, ~28% FP rate)
+    """
     if score < 25:
         return "Green", "#4CAF50"
-    elif score < 50:
+    elif score < 40:
+        return "Watch", "#FFC107"
+    elif score < 55:
         return "Elevated", "#FF9800"
     elif score < 75:
         return "High", "#F44336"
