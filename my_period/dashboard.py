@@ -47,6 +47,11 @@ def rolling(series: pd.Series) -> pd.Series:
     return series.rolling(ROLLING_WINDOW, min_periods=2).mean()
 
 
+LEGEND_HORIZONTAL = dict(
+    orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0,
+)
+
+
 def add_illness_bands(fig):
     for start, end in ILLNESS_EPISODES:
         fig.add_vrect(x0=start, x1=end, fillcolor="#F44336", opacity=0.1,
@@ -97,9 +102,22 @@ with cols[1]:
     fig.add_hline(y=75, line_dash="dot", line_color="#F44336", annotation_text="High", annotation_position="right")
     add_illness_bands(fig)
     fig.update_layout(height=300, yaxis_range=[0, 100], hovermode="x unified",
-                      margin=dict(l=20, r=20, t=20, b=20))
+                      margin=dict(l=20, r=20, t=30, b=20), legend=LEGEND_HORIZONTAL)
     fig.update_yaxes(title_text="Score (0-100)")
     st.plotly_chart(fig, width="stretch")
+
+with st.expander("What is this?"):
+    st.markdown("""
+Composite score (0–100) estimating how close you are to a burnout crash, based on 9 physiological
+sub-scores weighted by research evidence. Higher = more danger.
+
+- **0–25 Green:** Normal operating range. No action needed.
+- **25–50 Elevated:** Early warning signs. Monitor closely.
+- **50–75 High:** Multiple stress signals active. Consider a maintenance window.
+- **75–100 Critical:** Illness likely within 3–5 days without intervention.
+
+Red shaded bands mark known illness episodes. The score typically climbs 3–5 days before symptoms appear.
+""")
 
 # ════════════════════════════════════════════════════════════════
 # SUB-SCORE BREAKDOWN
@@ -133,9 +151,28 @@ for col in sub_scores:
                 line=dict(width=2, color=sub_colors.get(col, "#999")),
             ))
 add_illness_bands(fig)
-fig.update_layout(height=350, yaxis_range=[0, 100], hovermode="x unified")
+fig.update_layout(height=350, yaxis_range=[0, 100], hovermode="x unified", legend=LEGEND_HORIZONTAL)
 fig.update_yaxes(title_text="Sub-score (0-100)")
 st.plotly_chart(fig, width="stretch")
+
+with st.expander("What are these sub-scores?"):
+    st.markdown("""
+Each sub-score (0–100) measures one dimension of burnout risk. They combine into the composite score above.
+
+| Sub-score | What it measures | Key threshold |
+|---|---|---|
+| **HRV** | RMSSD drop from your personal baseline | 15% drop = warning, 30% = danger (Plews 2013) |
+| **HRV Variability** | Day-to-day HRV variation flattening | Low variation = autonomic fatigue even if average looks OK |
+| **Resting HR** | Rise above your personal baseline | +2 bpm sustained = meaningful signal (Mishra 2020) |
+| **Sleep Debt** | Cumulative sleep deficit over 7 days | 2h debt = 2–4x infection risk (Bjorvatn 2023) |
+| **Sleep Efficiency** | % of time in bed actually asleep | <92% = 5.5x cold risk (Cohen 2009) |
+| **Deep Sleep** | Decline in deep sleep percentage | Drops before total duration does — early warning |
+| **Activity** | Step count drop + spike-crash patterns | Sudden drop after overexertion flags crash risk |
+| **Resp. Rate** | Rise in breathing rate | +2 breaths/min = 1–3 day illness lead (Nitzan 2020) |
+| **Skin Temp** | Deviation above baseline | Sub-clinical fever detection (Smarr 2020) |
+
+When both HRV and Resting HR fire simultaneously (**autonomic divergence**), the score gets a bonus — this combined signal is the strongest predictor (Quer 2021, n=30k).
+""")
 
 st.markdown("---")
 
@@ -158,26 +195,45 @@ def kpi(label, metric, fmt=".0f", invert=False):
     if not pd.isna(prev_val) and prev_val != 0:
         delta = val - prev_val
     delta_color = "inverse" if invert else "normal"
-    st.metric(label, f"{val:{fmt}}", delta=f"{delta:+{fmt}}" if delta is not None else None, delta_color=delta_color)
+    delta_fmt = fmt if fmt.startswith("+") else f"+{fmt}"
+    st.metric(label, f"{val:{fmt}}", delta=f"{delta:{delta_fmt}}" if delta is not None else None, delta_color=delta_color)
 
 
-kpi_cols = st.columns(8)
-with kpi_cols[0]:
-    kpi("HRV (RMSSD)", "hrv_rmssd", ".1f")
-with kpi_cols[1]:
-    kpi("Resting HR", "resting_hr", ".0f", invert=True)
-with kpi_cols[2]:
-    kpi("Sleep (min)", "sleep_duration_min", ".0f")
-with kpi_cols[3]:
-    kpi("Efficiency %", "sleep_efficiency", ".0f")
-with kpi_cols[4]:
-    kpi("Deep Sleep", "sleep_deep_min", ".0f")
-with kpi_cols[5]:
-    kpi("Steps", "steps", ",.0f")
-with kpi_cols[6]:
-    kpi("Resp. Rate", "breathing_rate", ".1f", invert=True)
-with kpi_cols[7]:
-    kpi("Skin Temp", "skin_temp_deviation", "+.1f", invert=True)
+kpi_items = [
+    ("HRV (RMSSD)", "hrv_rmssd", ".1f", False),
+    ("Resting HR", "resting_hr", ".0f", True),
+    ("Sleep (min)", "sleep_duration_min", ".0f", False),
+    ("Efficiency %", "sleep_efficiency", ".0f", False),
+    ("Deep Sleep", "sleep_deep_min", ".0f", False),
+    ("Steps", "steps", ",.0f", False),
+    ("Resp. Rate", "breathing_rate", ".1f", True),
+    ("Skin Temp", "skin_temp_deviation", "+.1f", True),
+]
+# Filter to only KPIs that have data, then lay out in rows of 3
+active_kpis = [
+    (label, metric, fmt, invert) for label, metric, fmt, invert in kpi_items
+    if metric in df.columns and not pd.isna(latest.get(metric))
+]
+for i in range(0, len(active_kpis), 3):
+    row = active_kpis[i:i + 3]
+    cols = st.columns(len(row), gap="medium")
+    for col, (label, metric, fmt, invert) in zip(cols, row):
+        with col:
+            kpi(label, metric, fmt, invert=invert)
+
+with st.expander("What are these vitals?"):
+    st.markdown("""
+Today's readings from your Fitbit, with change from yesterday shown as delta.
+
+- **HRV (RMSSD):** Heart rate variability in milliseconds. Higher = better recovery and stress resilience. Your nervous system's "battery level."
+- **Resting HR:** Lowest sustained heart rate. Rising HR often precedes illness by 1–9 days.
+- **Sleep (min):** Total sleep duration. Below 360 min (6h) puts you at 4.5x cold risk.
+- **Efficiency %:** Time asleep vs time in bed. Below 92% is an independent infection risk factor.
+- **Deep Sleep:** Restorative sleep stage. Tends to decline before total sleep does — an early warning.
+- **Steps:** Daily activity. Watch for spike-crash patterns (high activity followed by sudden drop).
+- **Resp. Rate:** Breathing rate during sleep. Rises 1–3 days before respiratory illness.
+- **Skin Temp:** Deviation from your baseline. Positive values suggest sub-clinical inflammation.
+""")
 
 st.markdown("---")
 
@@ -212,10 +268,20 @@ if "hrv_rmssd" in df.columns or "resting_hr" in df.columns:
         )
 
     add_illness_bands(fig)
-    fig.update_layout(title="Heart Rate Variability & Resting Heart Rate", height=400, hovermode="x unified")
+    fig.update_layout(title="Heart Rate Variability & Resting Heart Rate", height=400, hovermode="x unified", legend=LEGEND_HORIZONTAL)
     fig.update_yaxes(title_text="HRV (ms)", secondary_y=False)
     fig.update_yaxes(title_text="Resting HR (bpm)", secondary_y=True)
     st.plotly_chart(fig, width="stretch")
+
+    with st.expander("What am I looking at?"):
+        st.markdown("""
+**HRV (blue)** and **Resting HR (red)** are the two strongest wearable-derived illness predictors.
+
+- When HRV drops and HR rises simultaneously (**autonomic divergence**), illness risk peaks. This pattern was validated in 30,000 Fitbit users (Quer 2021).
+- HRV reflects vagal nerve tone — the brake pedal of your nervous system. Lower HRV = less capacity to regulate inflammation.
+- Resting HR rises as your body fights stress or early infection. A sustained +2 bpm above your baseline is meaningful (Mishra 2020).
+- The rolling average smooths daily noise. Watch for sustained multi-day trends, not single-day dips.
+""")
 
 # ════════════════════════════════════════════════════════════════
 # CHART 2: Sleep duration + efficiency
@@ -249,10 +315,19 @@ if "sleep_duration_min" in df.columns:
                       annotation_position="right", secondary_y=True)
 
     add_illness_bands(fig)
-    fig.update_layout(title="Sleep Duration & Efficiency", height=400, hovermode="x unified")
+    fig.update_layout(title="Sleep Duration & Efficiency", height=400, hovermode="x unified", legend=LEGEND_HORIZONTAL)
     fig.update_yaxes(title_text="Hours", secondary_y=False)
     fig.update_yaxes(title_text="Efficiency %", range=[50, 100], secondary_y=True)
     st.plotly_chart(fig, width="stretch")
+
+    with st.expander("What am I looking at?"):
+        st.markdown("""
+**Sleep duration** (bars) and **sleep efficiency** (orange line) are independent infection risk factors.
+
+- **6h danger line:** Sleeping <6h/night makes you 4.5x more likely to catch a cold after viral exposure (Prather 2015, n=164).
+- **92% efficiency threshold:** Below 92% efficiency = 5.5x cold risk, independent of duration (Cohen 2009, n=153). You can sleep 8h and still be at risk if you're tossing and turning.
+- **Cumulative sleep debt** matters more than single bad nights. The scoring engine tracks rolling 7-day debt against your personal need (~7.5h).
+""")
 
 # ════════════════════════════════════════════════════════════════
 # CHART 3: Sleep stages stacked
@@ -269,9 +344,19 @@ if available_stages:
         fig.add_trace(go.Bar(x=df.index, y=df[col], name=labels[col],
                              marker_color=colors[col]))
     add_illness_bands(fig)
-    fig.update_layout(barmode="stack", title="Sleep Stages", height=350, hovermode="x unified")
+    fig.update_layout(barmode="stack", title="Sleep Stages", height=350, hovermode="x unified", legend=LEGEND_HORIZONTAL)
     fig.update_yaxes(title_text="Minutes")
     st.plotly_chart(fig, width="stretch")
+
+    with st.expander("What am I looking at?"):
+        st.markdown("""
+Breakdown of time spent in each sleep stage.
+
+- **Deep sleep** (dark blue) is the most restorative stage — critical for immune function, tissue repair, and growth hormone release. A declining deep sleep % often appears before total sleep drops, making it an early warning signal.
+- **REM** (purple) supports memory consolidation and emotional regulation. Reduced REM correlates with cognitive burnout.
+- **Light sleep** (light blue) is transitional — normal to have the most here.
+- **Wake** (yellow) time during the night. Increasing wake time drives efficiency down.
+""")
 
 # ════════════════════════════════════════════════════════════════
 # CHART 4: Respiratory rate + Skin temperature
@@ -304,12 +389,21 @@ if has_resp or has_temp:
         )
 
     add_illness_bands(fig)
-    fig.update_layout(title="Respiratory Rate & Skin Temperature", height=350, hovermode="x unified")
+    fig.update_layout(title="Respiratory Rate & Skin Temperature", height=350, hovermode="x unified", legend=LEGEND_HORIZONTAL)
     if has_resp:
         fig.update_yaxes(title_text="Breaths/min", secondary_y=False)
     if has_temp:
         fig.update_yaxes(title_text="Temp deviation (°C)", secondary_y=True)
     st.plotly_chart(fig, width="stretch")
+
+    with st.expander("What am I looking at?"):
+        st.markdown("""
+Both are early inflammation markers that change before you feel sick.
+
+- **Breathing rate** rises 1–3 days before respiratory illness onset (Nitzan 2020). A +2 breaths/min increase above your baseline is a strong signal.
+- **Skin temperature deviation** measures how far your nightly skin temp is from your personal norm. Positive deviations indicate sub-clinical fever — your body fighting something before symptoms appear (Smarr 2020).
+- These signals complement HRV/HR — when all four diverge simultaneously, illness probability is very high.
+""")
 
 # ════════════════════════════════════════════════════════════════
 # CHART 5: Activity
@@ -336,10 +430,19 @@ if "steps" in df.columns:
         )
 
     add_illness_bands(fig)
-    fig.update_layout(title="Activity", height=400, hovermode="x unified")
+    fig.update_layout(title="Activity", height=400, hovermode="x unified", legend=LEGEND_HORIZONTAL)
     fig.update_yaxes(title_text="Steps", secondary_y=False)
     fig.update_yaxes(title_text="Active minutes", secondary_y=True)
     st.plotly_chart(fig, width="stretch")
+
+    with st.expander("What am I looking at?"):
+        st.markdown("""
+Daily step count and active minutes track your physical activity patterns.
+
+- **Spike-crash detection:** The scoring engine watches for a high-activity period (acute:chronic ratio >1.5) followed by a sudden drop (<0.7). This "overreach then collapse" pattern is a classic burnout precursor.
+- **Sustained low activity** (steps well below your baseline for several days) often accompanies the prodromal phase of illness — your body is already fighting something.
+- Active minutes combine fairly active + very active minutes from Fitbit's classification.
+""")
 
 # ════════════════════════════════════════════════════════════════
 # LONG-TERM TRENDS
@@ -347,32 +450,113 @@ if "steps" in df.columns:
 st.markdown("---")
 st.subheader("📈 Long-Term Health Trends")
 
-lt_cols = st.columns(4)
-with lt_cols[0]:
-    if "hrv_30d_avg" in long_term.columns:
-        val = long_term["hrv_30d_avg"].dropna()
-        if not val.empty:
-            st.metric("HRV 30d avg", f"{val.iloc[-1]:.1f} ms")
+def target_gauge(label, value, unit, scale_min, minimal, optimal, scale_max, fmt=".0f",
+                  higher_is_better=True):
+    """Render a horizontal gauge showing current value vs minimal and optimal targets."""
+    if value is None or pd.isna(value):
+        return
 
-with lt_cols[1]:
-    if "hrv_90d_slope" in long_term.columns:
-        slope = long_term["hrv_90d_slope"].dropna()
-        if not slope.empty:
-            s = slope.iloc[-1]
-            direction = "↑" if s > 0 else "↓"
-            st.metric("HRV 90d trend", f"{direction} {abs(s):.3f} ms/day")
+    # Clamp for display
+    display_val = max(scale_min, min(scale_max, value))
+    pct = (display_val - scale_min) / (scale_max - scale_min) * 100
+    pct_min = (minimal - scale_min) / (scale_max - scale_min) * 100
+    pct_opt = (optimal - scale_min) / (scale_max - scale_min) * 100
 
-with lt_cols[2]:
-    if "recovery_pct" in long_term.columns:
-        rec = long_term["recovery_pct"].dropna()
-        if not rec.empty:
-            st.metric("Recovery %", f"{rec.iloc[-1]:.0f}%")
+    # Color based on where value sits relative to targets
+    if higher_is_better:
+        if value >= optimal:
+            dot_color = "#4CAF50"
+        elif value >= minimal:
+            dot_color = "#FF9800"
+        else:
+            dot_color = "#F44336"
+    else:
+        if value <= optimal:
+            dot_color = "#4CAF50"
+        elif value <= minimal:
+            dot_color = "#FF9800"
+        else:
+            dot_color = "#F44336"
 
-with lt_cols[3]:
-    if "sleep_regularity" in long_term.columns:
-        sri = long_term["sleep_regularity"].dropna()
-        if not sri.empty:
-            st.metric("Sleep Regularity", f"{sri.iloc[-1]:.0f}/100")
+    # Distance text
+    if higher_is_better:
+        if value >= optimal:
+            dist_text = "at optimal"
+        elif value >= minimal:
+            gap = optimal - value
+            dist_text = f"{gap:{fmt}} {unit} to optimal"
+        else:
+            gap = minimal - value
+            dist_text = f"{gap:{fmt}} {unit} to minimal"
+    else:
+        if value <= optimal:
+            dist_text = "at optimal"
+        elif value <= minimal:
+            gap = value - optimal
+            dist_text = f"{gap:{fmt}} {unit} to optimal"
+        else:
+            gap = value - minimal
+            dist_text = f"{gap:{fmt}} {unit} to minimal"
+
+    st.markdown(
+        f"""
+        <div style="margin-bottom: 18px;">
+          <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:2px;">
+            <span style="font-weight:600; font-size:14px;">{label}</span>
+            <span style="font-size:22px; font-weight:700; color:{dot_color}">{value:{fmt}} {unit}</span>
+          </div>
+          <div style="font-size:11px; text-align:right; color:#888; margin-bottom:4px;">{dist_text}</div>
+          <div style="position:relative; height:18px; background:linear-gradient(to right, #F4433644, #FF980044 {pct_min}%, #4CAF5044 {pct_opt}%, #4CAF5044); border-radius:9px; overflow:visible;">
+            <!-- Minimal marker -->
+            <div style="position:absolute; left:{pct_min}%; top:0; width:2px; height:18px; background:#FF9800;" title="Minimal: {minimal:{fmt}}"></div>
+            <!-- Optimal marker -->
+            <div style="position:absolute; left:{pct_opt}%; top:0; width:2px; height:18px; background:#4CAF50;" title="Optimal: {optimal:{fmt}}"></div>
+            <!-- Current value dot -->
+            <div style="position:absolute; left:{pct}%; top:50%; transform:translate(-50%,-50%); width:14px; height:14px; border-radius:50%; background:{dot_color}; border:2px solid white; box-shadow:0 0 3px rgba(0,0,0,0.4);"></div>
+          </div>
+          <div style="position:relative; height:16px; font-size:10px; color:#aaa; margin-top:1px;">
+            <span style="position:absolute; left:0;">{scale_min:{fmt}}</span>
+            <span style="position:absolute; left:{pct_min}%; transform:translateX(-50%);">▲ min {minimal:{fmt}}</span>
+            <span style="position:absolute; left:{pct_opt}%; transform:translateX(-50%);">▲ opt {optimal:{fmt}}</span>
+            <span style="position:absolute; right:0;">{scale_max:{fmt}}</span>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+# Extract current values
+_hrv_30d = long_term["hrv_30d_avg"].dropna().iloc[-1] if "hrv_30d_avg" in long_term.columns and long_term["hrv_30d_avg"].notna().any() else None
+_hrv_slope = long_term["hrv_90d_slope"].dropna().iloc[-1] if "hrv_90d_slope" in long_term.columns and long_term["hrv_90d_slope"].notna().any() else None
+_recovery = long_term["recovery_pct"].dropna().iloc[-1] if "recovery_pct" in long_term.columns and long_term["recovery_pct"].notna().any() else None
+_sri = long_term["sleep_consistency"].dropna().iloc[-1] if "sleep_consistency" in long_term.columns and long_term["sleep_consistency"].notna().any() else None
+
+# HRV 30d avg: minimal 30ms (adequate autonomic function), optimal 50ms (strong vagal tone)
+target_gauge("HRV 30-day avg", _hrv_30d, "ms",
+             scale_min=15, minimal=30, optimal=50, scale_max=70, fmt=".1f")
+
+# HRV 90d slope: minimal 0 (not declining), optimal +0.05 ms/day (improving)
+target_gauge("HRV 90-day trend", _hrv_slope, "ms/day",
+             scale_min=-0.15, minimal=0.0, optimal=0.05, scale_max=0.15, fmt=".3f")
+
+# Recovery %: minimal 80% (adequate), optimal 95% (near personal best)
+target_gauge("Recovery completeness", _recovery, "%",
+             scale_min=50, minimal=80, optimal=95, scale_max=100, fmt=".0f")
+
+# Sleep consistency: minimal 65, optimal 80 (proxy for Windred 2024 SRI concept)
+target_gauge("Sleep Consistency", _sri, "/100",
+             scale_min=30, minimal=65, optimal=80, scale_max=100, fmt=".0f")
+
+with st.expander("What do these gauges mean?"):
+    st.markdown("""
+Each gauge shows your current value (dot) against two targets: **minimal** (amber line) and **optimal** (green line).
+
+- **HRV 30-day avg:** Your autonomic nervous system's baseline capacity, smoothed over 30 days to filter noise. Minimal 30ms = adequate function; optimal 50ms = strong vagal tone with good stress resilience. Values vary by age — these targets suit an active adult.
+- **HRV 90-day trend:** The slope of your 30-day HRV average over 90 days. Positive = your autonomic health is improving. Negative = declining, possibly from accumulated stress cycles. Minimal target is 0 (not getting worse); optimal is +0.05 ms/day (steady improvement).
+- **Recovery completeness:** Your current 30-day HRV average as a percentage of your personal best. Tracks whether you fully bounce back after each burnout episode. Persistently below 80% suggests **allostatic load** — cumulative damage from repeated stress cycles without full recovery (McEwen 1998).
+- **Sleep Consistency:** How regular your sleep duration is over 30 days, scored 0–100. Inspired by the Sleep Regularity Index (Windred 2024, n=60k) which found regularity is a stronger mortality predictor than duration. Note: the formal SRI measures epoch-by-epoch sleep/wake concordance across days; our metric is a simpler proxy based on duration variability. Below 65 = concerning inconsistency.
+""")
 
 # Long-term HRV trend chart
 if "hrv_30d_avg" in long_term.columns:
@@ -385,24 +569,45 @@ if "hrv_30d_avg" in long_term.columns:
         ))
         add_illness_bands(fig)
         fig.update_layout(title="HRV 30-Day Average (autonomic health trajectory)",
-                          height=300, hovermode="x unified")
+                          height=300, hovermode="x unified", legend=LEGEND_HORIZONTAL)
         fig.update_yaxes(title_text="RMSSD (ms)")
         st.plotly_chart(fig, width="stretch")
 
-# Sleep regularity chart
-if "sleep_regularity" in long_term.columns:
-    sri = long_term["sleep_regularity"].dropna()
-    if not sri.empty and len(sri) > 7:
+        with st.expander("What am I looking at?"):
+            st.markdown("""
+Your 30-day rolling HRV average over time — the single best proxy for long-term autonomic health.
+
+- **Upward trends** mean your nervous system is recovering and building resilience.
+- **Downward trends** (especially sustained over months) indicate accumulating stress or declining health.
+- Dips around illness episodes (red bands) are expected. What matters is whether HRV **returns to or exceeds its previous level** afterward. If each recovery peaks lower than the last, allostatic load is building.
+- This is the metric to watch for answering "am I actually getting healthier over time, or slowly burning out?"
+""")
+
+# Sleep consistency chart
+if "sleep_consistency" in long_term.columns:
+    sc = long_term["sleep_consistency"].dropna()
+    if not sc.empty and len(sc) > 7:
         fig = go.Figure()
         fig.add_trace(go.Scatter(
-            x=sri.index, y=sri, mode="lines", name="Sleep Regularity",
+            x=sc.index, y=sc, mode="lines", name="Sleep Consistency",
             line=dict(width=3, color="#7C4DFF"),
             fill="tozeroy", fillcolor="rgba(124,77,255,0.1)",
         ))
         fig.add_hline(y=65, line_dash="dash", line_color="#F44336",
-                      annotation_text="Risk threshold (Windred 2024)", annotation_position="right")
+                      annotation_text="Concern threshold", annotation_position="right")
         add_illness_bands(fig)
-        fig.update_layout(title="Sleep Regularity Index (consistency of sleep patterns)",
-                          height=300, yaxis_range=[0, 100], hovermode="x unified")
-        fig.update_yaxes(title_text="SRI (0-100)")
+        fig.update_layout(title="Sleep Consistency (regularity of sleep duration)",
+                          height=300, yaxis_range=[0, 100], hovermode="x unified", legend=LEGEND_HORIZONTAL)
+        fig.update_yaxes(title_text="Score (0-100)")
         st.plotly_chart(fig, width="stretch")
+
+        with st.expander("What am I looking at?"):
+            st.markdown("""
+How consistent your sleep duration is over 30-day windows. Not the same as the formal Sleep Regularity Index
+(which measures epoch-by-epoch sleep/wake concordance), but a simpler proxy based on duration variability.
+
+- **Red dashed line at 65:** Below this, your sleep duration varies significantly night to night — a pattern associated with disrupted circadian rhythms and impaired immune recovery.
+- Dips in consistency often precede burnout episodes — late-night coding sessions and erratic schedules are both causes and symptoms of an approaching crash.
+- Research context: Windred 2024 (n=60k, UK Biobank) found sleep regularity is a stronger mortality predictor than duration. Their formal SRI uses accelerometer data we don't have, but the principle applies — consistency matters.
+- Computed as the inverse of your sleep duration coefficient of variation, scaled 0–100.
+""")

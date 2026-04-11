@@ -53,13 +53,25 @@ def _refresh_if_needed(row):
 
 
 def _api_get(path: str) -> dict:
+    import time as _time
+
     row = _get_tokens()
     access_token = _refresh_if_needed(row)
-    with httpx.Client() as client:
+    with httpx.Client(timeout=30) as client:
         resp = client.get(
             f"{API_BASE}{path}",
             headers={"Authorization": f"Bearer {access_token}"},
         )
+        # Handle rate limiting with proper backoff using Fitbit headers
+        if resp.status_code == 429:
+            reset_secs = int(resp.headers.get("Fitbit-Rate-Limit-Reset", "3600"))
+            print(f"  ⏳ Rate limited. Waiting {reset_secs}s for reset...", flush=True)
+            _time.sleep(reset_secs + 5)
+            # Retry once after waiting
+            resp = client.get(
+                f"{API_BASE}{path}",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
         resp.raise_for_status()
         return resp.json()
 
@@ -86,19 +98,18 @@ def _upsert_metric(conn, d: date, metric: str, value: float):
         )
 
 
+# ── Single-day sync functions (kept for individual day updates) ──────────
+
 def sync_sleep(d: date):
     data = _api_get(f"/1.2/user/-/sleep/date/{d.isoformat()}.json")
     if not data.get("sleep"):
         return
 
-    # Use the main (longest) sleep log
     main_sleep = max(data["sleep"], key=lambda s: s.get("duration", 0))
-
     metrics = {
         "sleep_duration_min": main_sleep.get("duration", 0) / 60000,
         "sleep_efficiency": main_sleep.get("efficiency", 0),
     }
-
     stages = main_sleep.get("levels", {}).get("summary", {})
     for stage in ("deep", "light", "rem", "wake"):
         if stage in stages:
@@ -203,8 +214,182 @@ def sync_day(d: date):
     sync_spo2(d)
 
 
+# ── Batch/range sync functions (use date-range API endpoints) ────────────
+# These dramatically reduce API calls: 1 call per 30-day chunk instead of
+# 1 call per day. Fitbit allows up to 30-day ranges for most endpoints.
+
+def _date_chunks(start: date, end: date, chunk_days: int = 30):
+    """Yield (chunk_start, chunk_end) pairs covering start..end."""
+    current = start
+    while current <= end:
+        chunk_end = min(current + timedelta(days=chunk_days - 1), end)
+        yield current, chunk_end
+        current = chunk_end + timedelta(days=1)
+
+
+def sync_sleep_range(start: date, end: date):
+    """Sync sleep data for a date range using the range endpoint."""
+    data = _api_get(f"/1.2/user/-/sleep/date/{start.isoformat()}/{end.isoformat()}.json")
+    if not data.get("sleep"):
+        return
+
+    # Group sleep logs by date, pick longest per day
+    by_date: dict[str, list] = {}
+    for entry in data["sleep"]:
+        ds = entry.get("dateOfSleep", "")
+        if ds:
+            by_date.setdefault(ds, []).append(entry)
+
+    with engine.begin() as conn:
+        for ds, entries in by_date.items():
+            d = date.fromisoformat(ds)
+            main_sleep = max(entries, key=lambda s: s.get("duration", 0))
+            metrics = {
+                "sleep_duration_min": main_sleep.get("duration", 0) / 60000,
+                "sleep_efficiency": main_sleep.get("efficiency", 0),
+            }
+            stages = main_sleep.get("levels", {}).get("summary", {})
+            for stage in ("deep", "light", "rem", "wake"):
+                if stage in stages:
+                    metrics[f"sleep_{stage}_min"] = stages[stage].get("minutes", 0)
+
+            for metric, value in metrics.items():
+                _upsert_metric(conn, d, metric, value)
+
+
+def sync_heart_range(start: date, end: date):
+    """Sync resting HR for a date range."""
+    data = _api_get(f"/1/user/-/activities/heart/date/{start.isoformat()}/{end.isoformat()}.json")
+    activities = data.get("activities-heart", [])
+
+    with engine.begin() as conn:
+        for entry in activities:
+            ds = entry.get("dateTime", "")
+            resting_hr = entry.get("value", {}).get("restingHeartRate")
+            if ds and resting_hr:
+                _upsert_metric(conn, date.fromisoformat(ds), "resting_hr", resting_hr)
+
+
+def sync_hrv_range(start: date, end: date):
+    """Sync HRV RMSSD for a date range."""
+    data = _api_get(f"/1/user/-/hrv/date/{start.isoformat()}/{end.isoformat()}.json")
+    hrv_entries = data.get("hrv", [])
+
+    with engine.begin() as conn:
+        for entry in hrv_entries:
+            ds = entry.get("dateTime", "")
+            daily_rmssd = entry.get("value", {}).get("dailyRmssd")
+            if ds and daily_rmssd:
+                _upsert_metric(conn, date.fromisoformat(ds), "hrv_rmssd", daily_rmssd)
+
+
+def sync_activity_range(start: date, end: date):
+    """Sync activity for a date range. Activity endpoint only supports single-day,
+    so we use the time series endpoints for steps and active minutes."""
+    # Steps time series
+    steps_data = _api_get(f"/1/user/-/activities/steps/date/{start.isoformat()}/{end.isoformat()}.json")
+    steps_list = steps_data.get("activities-steps", [])
+
+    # Active minutes (fairly + very)
+    fairly_data = _api_get(f"/1/user/-/activities/minutesFairlyActive/date/{start.isoformat()}/{end.isoformat()}.json")
+    very_data = _api_get(f"/1/user/-/activities/minutesVeryActive/date/{start.isoformat()}/{end.isoformat()}.json")
+    fairly_list = {e["dateTime"]: float(e["value"]) for e in fairly_data.get("activities-minutesFairlyActive", [])}
+    very_list = {e["dateTime"]: float(e["value"]) for e in very_data.get("activities-minutesVeryActive", [])}
+
+    # Sedentary
+    sed_data = _api_get(f"/1/user/-/activities/minutesSedentary/date/{start.isoformat()}/{end.isoformat()}.json")
+    sed_list = {e["dateTime"]: float(e["value"]) for e in sed_data.get("activities-minutesSedentary", [])}
+
+    with engine.begin() as conn:
+        for entry in steps_list:
+            ds = entry.get("dateTime", "")
+            val = entry.get("value", "0")
+            if ds and val != "0":
+                d = date.fromisoformat(ds)
+                _upsert_metric(conn, d, "steps", float(val))
+                active = fairly_list.get(ds, 0) + very_list.get(ds, 0)
+                if active > 0:
+                    _upsert_metric(conn, d, "active_minutes", active)
+                sed = sed_list.get(ds, 0)
+                if sed > 0:
+                    _upsert_metric(conn, d, "sedentary_minutes", sed)
+
+
+def sync_breathing_rate_range(start: date, end: date):
+    """Sync breathing rate for a date range."""
+    data = _api_get(f"/1/user/-/br/date/{start.isoformat()}/{end.isoformat()}.json")
+    br_entries = data.get("br", [])
+
+    with engine.begin() as conn:
+        for entry in br_entries:
+            ds = entry.get("dateTime", "")
+            breathing_rate = entry.get("value", {}).get("breathingRate")
+            if ds and breathing_rate:
+                _upsert_metric(conn, date.fromisoformat(ds), "breathing_rate", breathing_rate)
+
+
+def sync_skin_temperature_range(start: date, end: date):
+    """Sync skin temperature for a date range."""
+    data = _api_get(f"/1/user/-/temp/skin/date/{start.isoformat()}/{end.isoformat()}.json")
+    temp_entries = data.get("tempSkin", [])
+
+    with engine.begin() as conn:
+        for entry in temp_entries:
+            ds = entry.get("dateTime", "")
+            nightly_relative = entry.get("value", {}).get("nightlyRelative")
+            if ds and nightly_relative is not None:
+                _upsert_metric(conn, date.fromisoformat(ds), "skin_temp_deviation", nightly_relative)
+
+
+def sync_spo2_range(start: date, end: date):
+    """Sync SpO2 for a date range."""
+    data = _api_get(f"/1/user/-/spo2/date/{start.isoformat()}/{end.isoformat()}.json")
+    # Range endpoint returns a list directly
+    entries = data if isinstance(data, list) else data.get("value", []) if isinstance(data.get("value"), list) else []
+
+    with engine.begin() as conn:
+        for entry in entries:
+            ds = entry.get("dateTime", "")
+            value = entry.get("value", {})
+            if ds and isinstance(value, dict):
+                d = date.fromisoformat(ds)
+                if "avg" in value:
+                    _upsert_metric(conn, d, "spo2_avg", value["avg"])
+                if "min" in value:
+                    _upsert_metric(conn, d, "spo2_min", value["min"])
+
+
+def sync_range_batch(start: date, end: date):
+    """Sync all Fitbit data using batch range endpoints.
+
+    Uses 30-day chunks to stay within API limits.
+    ~7 API calls per chunk instead of ~7 per day.
+    For 365 days: ~84 calls instead of ~2,555.
+    """
+    range_syncs = [
+        ("sleep", sync_sleep_range),
+        ("heart", sync_heart_range),
+        ("hrv", sync_hrv_range),
+        ("activity", sync_activity_range),  # uses 4 API calls internally
+        ("breathing_rate", sync_breathing_rate_range),
+        ("skin_temp", sync_skin_temperature_range),
+        ("spo2", sync_spo2_range),
+    ]
+
+    for chunk_start, chunk_end in _date_chunks(start, end, chunk_days=30):
+        print(f"\n── Chunk {chunk_start} to {chunk_end} ──", flush=True)
+        for name, sync_fn in range_syncs:
+            try:
+                print(f"  {name}...", end=" ", flush=True)
+                sync_fn(chunk_start, chunk_end)
+                print("OK", flush=True)
+            except Exception as e:
+                err = str(e)[:100]
+                print(f"FAILED: {err}", flush=True)
+
+
 def sync_range(start: date, end: date):
-    """Sync all Fitbit data for a date range (inclusive)."""
+    """Sync all Fitbit data for a date range (inclusive). Legacy per-day method."""
     current = start
     while current <= end:
         print(f"Syncing Fitbit data for {current.isoformat()}...")

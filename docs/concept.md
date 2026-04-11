@@ -38,31 +38,31 @@ Peer-reviewed literature confirms that wearable-derived signals predict URI onse
 
 ### Acute illness prediction (days before)
 
-| Signal | Threshold | Effect | Key study |
-|---|---|---|---|
-| Sleep <6h/night | Hard danger | 4.5x cold risk | Prather 2015 (n=164, viral challenge) |
-| Sleep efficiency <92% | Independent risk | 5.5x cold risk | Cohen 2009 (n=153, viral challenge) |
-| Sleep debt >2h | Cumulative | 2–4x infection risk | Bjorvatn 2023 (n=1,023) |
-| Resting HR +2–4 bpm | Sustained 2+ days | 1–9 day lead time | Mishra 2020 (Nature Biomed Eng) |
-| HRV (RMSSD) ≥15–20% below baseline | Sustained | 2–4 day lead time | Plews 2013, Togo 2009 |
-| Autonomic divergence (RHR↑ + RMSSD↓) | Simultaneous | Strongest combined signal | Quer 2021 (n=30k Fitbit) |
-| Respiratory rate +2 breaths/min | Above baseline | 1–3 day lead time | Nitzan 2020, Massaroni 2019 |
-| Skin temperature deviation | Above baseline | 1–3 day lead time | Smarr 2020 |
-| HRV CV flattening | Low day-to-day variation | Weeks (overreaching) | Plews 2013 |
+| Signal | Threshold | Effect | Key study | Notes |
+|---|---|---|---|---|
+| Sleep <5h/night | Hard danger | 4.50x cold risk (CI 1.08–18.69) | Prather 2015 (n=164, viral challenge) | 5–6h = 4.24x; ref group >7h |
+| Sleep efficiency <92% | Independent risk | 5.50x cold risk (CI 2.08–14.48) | Cohen 2009 (n=153, viral challenge) | Ref group ≥98%; diary-based |
+| Sleep debt >2h | Cumulative | 2.32x cold, 3.88x pneumonia | Bjorvatn 2023 (n=1,023) | Cross-sectional, self-reported |
+| Resting HR anomaly | Sustained deviation | 1–9 day lead time | Mishra 2020 (n=5262, COVID) | +2 bpm threshold is our extrapolation |
+| HRV (RMSSD) drop | ≥15–20% below baseline | 2–4 day lead (extrapolated) | Plews 2013 (elite athletes, n<20) | Used ln(RMSSD); general pop threshold extrapolated |
+| Autonomic divergence | RHR↑ + RMSSD↓ simultaneous | Improved AUC for detection | Quer 2021 DETECT (n=30k, COVID) | "Strongest combined signal" is our synthesis |
+| Respiratory rate | +2 breaths/min above baseline | 1–3 day lead time | Massaroni 2019 review | +2 threshold is wearable-industry heuristic |
+| Skin temperature | Deviation above baseline | 1–3 day lead time | Smarr 2020 (n>3300, COVID) | Paper used z-scores; °C thresholds extrapolated |
+| HRV CV flattening | Low day-to-day variation | Weeks (overreaching) | Plews 2013 (elite athletes) | Validated for non-functional overreaching |
 
 ### Long-term health implications
 
-- Burnout predicts cardiovascular disease dose-dependently over 10 years (Ahola 2017)
-- Burnout predicts type 2 diabetes, CHD, mortality <45 (Salvagioni 2017, 61 studies)
+- Burnout predicts all-cause mortality, HR 1.35 for <45 age group, 10-year prospective study (Ahola 2010)
+- Burnout predicts type 2 diabetes, CHD, hospitalization (Salvagioni 2017, meta-analysis of 61 prospective studies)
 - Each unrecovered cycle increases allostatic load — cumulative stress burden (McEwen 1998, Grossi 2015)
-- Early intervention shortens burnout recovery by 20–40% (Perski 2017)
-- Sleep regularity is a stronger mortality predictor than sleep duration (Windred 2024, n=60k)
+- Early intervention facilitates burnout recovery (Perski 2017, qualitative; no formal RCT quantification)
+- Sleep regularity is a stronger mortality predictor than sleep duration (Windred 2024, n=60k, UK Biobank)
 
 ### Recommended new metrics (from research)
 
 | Metric | Why | Available from Fitbit |
 |---|---|---|
-| Sleep Regularity Index (SRI) | Stronger mortality predictor than duration | Yes (computable from sleep times) |
+| Sleep Consistency (SRI proxy) | Regularity stronger mortality predictor than duration | Yes (duration variability proxy; formal SRI needs epoch data) |
 | HRV coefficient of variation | Flattened CV = overreaching even when average looks OK | Yes (derived from RMSSD) |
 | Deep sleep % trend | Declines before total duration drops | Yes |
 | Respiratory rate | Independent 1–3 day illness lead signal | Yes (API added) |
@@ -71,7 +71,7 @@ Peer-reviewed literature confirms that wearable-derived signals predict URI onse
 | HRV 90-day trend slope | Long-term autonomic health trajectory | Yes (derived) |
 
 ### TODO
-- [ ] Verify key study thresholds against PubMed (exact sample sizes, CIs)
+- [x] Verify key study thresholds against PubMed (exact sample sizes, CIs) — see docs/research/research-verification.md
 - [ ] Backtest scoring engine against known illness episodes once 12-month data is available
 - [ ] Establish personal sleep need baseline (likely ~7.5–8h based on current data)
 

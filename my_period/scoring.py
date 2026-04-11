@@ -6,13 +6,17 @@ baselines and rolling windows. Calibrated against peer-reviewed thresholds.
 Detects both sharp crashes (episode 1 pattern) and slow grinds (episode 2 pattern).
 
 References:
-  - Prather 2015: <6h sleep → 4.5x cold risk
-  - Cohen 2009: efficiency <92% → 5.5x cold risk
-  - Bjorvatn 2023: sleep debt >2h → 2-4x infection risk
-  - Mishra 2020: RHR +2 bpm sustained → 1-9 day lead
-  - Plews 2013: RMSSD ≥20% drop + CV flattening → overreaching
-  - Nitzan 2020: respiratory rate +2 breaths/min → 1-3 day lead
-  - Smarr 2020: skin temp deviation → 1-3 day lead
+  - Prather 2015: <5h sleep → 4.50x cold risk, 5-6h → 4.24x (n=164, viral challenge)
+  - Cohen 2009: efficiency <92% → 5.50x cold risk (n=153, viral challenge)
+  - Bjorvatn 2023: sleep debt >2h → 2.32x cold risk (n=1023, cross-sectional)
+  - Mishra 2020: RHR anomaly detection → 1-9 day lead (n=5262, COVID; +2 bpm threshold
+    is our operationalization, not an explicit paper finding)
+  - Plews 2013: ln(RMSSD) CV flattening → overreaching (elite athletes, n<20;
+    15-20% RMSSD drop threshold extrapolated to general population)
+  - Respiratory rate: +2 breaths/min heuristic from wearable clinical practice,
+    supported by Massaroni 2019 review (RR = most sensitive vital sign for deterioration)
+  - Smarr 2020: skin temp z-score deviation → 1-3 day lead (n>3300, COVID;
+    our °C thresholds are extrapolated from their z-score approach)
 """
 
 import pandas as pd
@@ -51,7 +55,7 @@ def compute_scores(df: pd.DataFrame) -> pd.DataFrame:
     """
     scores = pd.DataFrame(index=df.index)
 
-    # ── HRV score (Plews 2013: ≥15% drop = warning, ≥20% = danger) ──
+    # ── HRV score (extrapolated from Plews 2013 athlete data; ≥15% drop = warning) ──
     if "hrv_rmssd" in df.columns:
         hrv = df["hrv_rmssd"]
         hrv_rolling = hrv.rolling(ROLLING_DAYS, min_periods=1).mean()
@@ -141,7 +145,7 @@ def compute_scores(df: pd.DataFrame) -> pd.DataFrame:
     else:
         scores["activity_score"] = np.nan
 
-    # ── Respiratory rate score (Nitzan 2020: +2 breaths/min) ──
+    # ── Respiratory rate score (+2 breaths/min wearable heuristic; Massaroni 2019) ──
     if "breathing_rate" in df.columns:
         br = df["breathing_rate"]
         br_rolling = br.rolling(ROLLING_DAYS, min_periods=1).mean()
@@ -152,7 +156,7 @@ def compute_scores(df: pd.DataFrame) -> pd.DataFrame:
     else:
         scores["resp_rate_score"] = np.nan
 
-    # ── Skin temperature score (Smarr 2020: deviation above baseline) ──
+    # ── Skin temperature score (Smarr 2020: z-score deviation; °C thresholds extrapolated) ──
     if "skin_temp_deviation" in df.columns:
         temp = df["skin_temp_deviation"]
         temp_rolling = temp.rolling(ROLLING_DAYS, min_periods=1).mean()
@@ -242,17 +246,18 @@ def compute_long_term(df: pd.DataFrame) -> pd.DataFrame:
         expanding_max = lt["hrv_30d_avg"].expanding().max()
         lt["recovery_pct"] = (lt["hrv_30d_avg"] / expanding_max * 100).clip(0, 100)
 
-    # Sleep Regularity Index (simplified)
-    # Measures consistency of sleep timing using duration variability as proxy
+    # Sleep Consistency (duration variability proxy)
+    # Note: this is NOT the formal Sleep Regularity Index (Windred 2024) which
+    # measures epoch-by-epoch concordance of sleep/wake state across days.
+    # Our proxy uses duration variability as a simpler approximation.
     if "sleep_duration_min" in df.columns:
         dur = df["sleep_duration_min"]
-        # SRI proxy: inverse of coefficient of variation over 30 days
         dur_mean = dur.rolling(30, min_periods=7).mean()
         dur_std = dur.rolling(30, min_periods=7).std()
         cv = dur_std / dur_mean
-        # Convert to 0-100 scale where 100 = perfectly regular
+        # Convert to 0-100 scale where 100 = perfectly consistent
         # CV of 0 = 100, CV of 0.4 = 0
-        lt["sleep_regularity"] = ((1 - cv / 0.4) * 100).clip(0, 100)
+        lt["sleep_consistency"] = ((1 - cv / 0.4) * 100).clip(0, 100)
 
     return lt
 
