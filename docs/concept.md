@@ -112,31 +112,26 @@ Streamlit Dashboard (acute score + long-term trends) + Notifications (TBD)
 - Commit count per day
 - Latest commit hour (proxy for late-night coding)
 
-### Scoring engine (implemented, needs recalibration)
+### Scoring engine v2 (implemented)
 
-Current: v1 with arbitrary thresholds — 5 sub-scores (HRV, HR, sleep debt, sleep quality, activity) weighted into a composite 0–100 burnout score.
+Evidence-based composite burnout score (0–100) with 9 sub-scores, autonomic divergence bonus, and maintenance window trigger. Uses expanding personal baselines and 3-day rolling windows.
 
-Planned recalibration based on research:
+| Sub-score | Weight | Threshold | Source |
+|---|---|---|---|
+| HRV (RMSSD deviation) | 0.20 | 15% drop = 50, 30% = 100 | Plews 2013 |
+| HRV CV (flattening) | 0.05 | 30% CV reduction = 50, 60% = 100 | Plews 2013 |
+| Resting HR | 0.10 | +2 bpm = 50, +5 bpm = 100 | Mishra 2020 |
+| Sleep debt (cumulative) | 0.20 | 2h debt = 40, 5h = 100 (rolling 7d) | Bjorvatn 2023 |
+| Sleep efficiency | 0.10 | <92% = danger (absolute threshold) | Cohen 2009 |
+| Deep sleep % trend | 0.05 | 20% relative decline = 50, 40% = 100 | — |
+| Activity (+ spike-crash) | 0.10 | 40% step drop = 50; acute:chronic >1.5 then <0.7 | — |
+| Respiratory rate | 0.10 | +1 breath/min = 50, +2 = 100 | Nitzan 2020 |
+| Skin temperature | 0.10 | +0.3°C = 50, +0.6°C = 100 | Smarr 2020 |
+| **Autonomic divergence** | bonus | Both HRV + HR scores >40 → +√(HRV×HR), cap 20 | Quer 2021 |
 
-| Sub-score | Current | Evidence-based target |
-|---|---|---|
-| HRV | % deviation, linear scale | ≥15% drop = warning, ≥20% = danger. Add CV (flattening) detection |
-| Resting HR | 3% rise = 50, 8% = 100 | +2 bpm sustained 2+ days = meaningful (tighten threshold) |
-| Sleep debt | Count nights <6h | Cumulative debt (need − actual), rolling 7 days. Flag efficiency <92% independently |
-| Sleep quality | Efficiency vs baseline | Add deep sleep % trend as early warning |
-| Activity | Steps vs baseline | Keep + add spike-crash detection (acute:chronic ratio >1.5) |
-| **New: Respiratory rate** | — | +2 breaths/min above baseline |
-| **New: Skin temperature** | — | Deviation above personal baseline |
-| **New: Autonomic divergence** | — | RHR↑ + RMSSD↓ simultaneously = bonus weight |
+### Dashboard v2 (implemented)
 
-### Dashboard (implemented, needs expansion)
-
-Current: burnout score trend, sub-score breakdown, KPI cards, HRV/HR chart, sleep charts, activity chart, illness episode overlays.
-
-Planned additions:
-- Long-term trend layer (90-day HRV slope, SRI, cycle frequency)
-- Recovery completeness tracking (does HRV return to baseline after each episode?)
-- Maintenance window trigger alert
+Streamlit dashboard with: maintenance window trigger alert, composite burnout score hero, sub-score breakdown with 8 KPI cards, HRV+HR chart, sleep charts (duration + efficiency + stages), respiratory rate + skin temp chart, activity chart, illness episode overlays (5 episodes). Long-term section: 30-day HRV average, 90-day HRV slope, recovery completeness %, Sleep Regularity Index.
 
 ### Maintenance window protocol
 
@@ -151,16 +146,18 @@ A pre-planned 2–3 day controlled rest period triggered when **2+ of these are 
 Framed as scheduled downtime, not failure.
 
 ### TODO
-- [ ] Recalibrate scoring engine with evidence-based thresholds
-- [ ] Add breathing rate, skin temp, SpO2 to scoring engine
-- [ ] Add HRV CV (coefficient of variation) sub-score
-- [ ] Add cumulative sleep debt calculation (need − actual)
-- [ ] Add autonomic divergence bonus weighting
-- [ ] Add deep sleep % trend tracking
-- [ ] Implement Sleep Regularity Index
-- [ ] Add long-term dashboard layer (90-day HRV slope, SRI, cycle tracking)
-- [ ] Add recovery completeness metric (HRV return-to-baseline after episodes)
-- [ ] Implement maintenance window trigger + notification (Telegram or desktop)
-- [ ] Build git commit connector
+- [x] Recalibrate scoring engine with evidence-based thresholds
+- [x] Add breathing rate, skin temp, SpO2 to scoring engine
+- [x] Add HRV CV (coefficient of variation) sub-score
+- [x] Add cumulative sleep debt calculation (need − actual)
+- [x] Add autonomic divergence bonus weighting
+- [x] Add deep sleep % trend tracking
+- [x] Implement Sleep Regularity Index
+- [x] Add long-term dashboard layer (90-day HRV slope, SRI, cycle tracking)
+- [x] Add recovery completeness metric (HRV return-to-baseline after episodes)
+- [x] Implement maintenance window trigger logic
+- [x] Add spike-crash activity detection (acute:chronic workload ratio)
+- [ ] Add maintenance window notification (Telegram or desktop push)
+- [ ] Build git commit connector (late-night coding proxy)
 - [ ] Backtest scoring engine against all known illness episodes
-- [ ] Add spike-crash activity detection (acute:chronic workload ratio)
+- [ ] Automated daily Fitbit sync (cron job)
