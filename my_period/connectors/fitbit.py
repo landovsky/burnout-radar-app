@@ -72,6 +72,18 @@ def _api_get(path: str) -> dict:
                 f"{API_BASE}{path}",
                 headers={"Authorization": f"Bearer {access_token}"},
             )
+        # Retry transient server errors (5xx) with backoff
+        if resp.status_code >= 500:
+            for attempt in range(3):
+                wait = 10 * (attempt + 1)
+                print(f"  ⚠️ {resp.status_code} from Fitbit API, retrying in {wait}s (attempt {attempt + 1}/3)...", flush=True)
+                _time.sleep(wait)
+                resp = client.get(
+                    f"{API_BASE}{path}",
+                    headers={"Authorization": f"Bearer {access_token}"},
+                )
+                if resp.status_code < 500:
+                    break
         resp.raise_for_status()
         return resp.json()
 
