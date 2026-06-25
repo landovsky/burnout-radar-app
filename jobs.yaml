@@ -8,5 +8,6 @@ jobs:
     command: bash -c "source /home/tomas/git/burnout-detector-app/.envrc && PYTHONPATH=/home/tomas/git/burnout-detector-app python3 /home/tomas/git/burnout-detector-app/scripts/sync_today.py"
     working_dir: /home/tomas/git/burnout-detector-app
     timeout: 120
+    channel: assistant   # personal health sync — failures go direct to Tomáš, not a broadcast
     retries: 1
     tags: [fitbit, sync]
