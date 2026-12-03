@@ -1,13 +1,5 @@
 version: 1
 project: burnout-radar
 
-jobs:
-  sync-fitbit:
-    description: Sync today's Fitbit data and git commits
-    schedule: "0 */2 * * *"
-    command: bash -c "source /home/tomas/git/burnout-detector-app/.envrc && PYTHONPATH=/home/tomas/git/burnout-detector-app python3 /home/tomas/git/burnout-detector-app/scripts/sync_today.py"
-    working_dir: /home/tomas/git/burnout-detector-app
-    timeout: 120
-    channel: devops   # sync/plumbing failures are eng/ops — route to the devops bot, not the personal assistant DM
-    retries: 1
-    tags: [fitbit, sync]
+# sync-fitbit removed 2026-12-03 at Tomáš's request.
+jobs: {}
